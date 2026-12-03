@@ -2,9 +2,9 @@ const { init, initKeys, keyPressed, GameLoop, Sprite, collides } = kontra;
 const { canvas, context } = init('gameCanvas');
 initKeys(); // Activa el evento que permite detectar las teclas
 
-const PLAYER_SPEED = 320;   // Constante de velocidad horizontal (px/s)
-const BULLET_SPEED = 520;   // Constante de velocidad vertical (px/s)
-const FIRE_COOLDOWN = 0.25; // Tiempo mínimo entre disparos (segundos)
+const PLAYER_SPEED = 320;   // Velocidad horizontal del jugador (px/s)
+const BULLET_SPEED = 520;   // Velocidad vertical del disparo del jugador (px/s)
+const FIRE_COOLDOWN = 0.25; // Tiempo mínimo entre disparos del jugador (s)
 
 const ALIEN_ROWS = 4;
 const ALIEN_COLS = 8;
@@ -16,25 +16,134 @@ const ALIEN_BASE_SPEED = 70;   // Velocidad horizontal inicial (px/s)
 const ALIEN_DROP_Y = 22;       // Cuánto baja todo el bloque al rebotar
 const SIDE_MARGIN = 16;        // Margen mínimo respecto a los bordes izquierdo y derecho
 
-const ENEMY_BULLET_SPEED = 260;
-const ENEMY_FIRE_INTERVAL = 1.2;
+const ENEMY_BULLET_SPEED = 260; // Velocidad vertical del disparo enemigo (px/s)
+const ENEMY_FIRE_INTERVAL = 1.2; // Intervalo base entre disparos enemigos (s)
 
 const MAX_WAVE_SPEED_MULTIPLIER = 2.2;
 const MIN_ENEMY_FIRE_INTERVAL = 0.35;
 const WAVE_FIRE_INTERVAL_STEP = 0.12;
 
 const enemyBullets = [];
-let enemyFireTime = ENEMY_FIRE_INTERVAL; // Contador para intervalo de disparos enemigos
-const bullets = [];            // Arreglo donde se guardan los disparos activos
-const aliens = [];             // Arreglo donde se guardan los aliens
-let gameState = 'playing';     // Estado actual: 'playing' | 'gameover'
-let lives = 3;                 // Vidas del jugador
-let score = 0;                 // Puntuación acumulada
+let enemyFireTime = ENEMY_FIRE_INTERVAL;
+const bullets = [];
+const aliens = [];
+let gameState = 'menu';        // 'menu' | 'playing' | 'gameover'
+let lives = 3;
+let score = 0;
 let alienDirection = 1;        // 1 = derecha, -1 = izquierda
-let fireTimer = 0;             // Contador mutable para el cooldown
-let wave = 1;                  // Oleada actual
+let fireTimer = 0;
+let wave = 1;
 
-// Función para subir la velocidad de los aliens según la oleada
+// Soundtrack en bucle
+const bgMusic = new Audio('./Fondo.mp3');
+bgMusic.loop = true;
+bgMusic.volume = 0.35;
+
+// Imagen SVG del alienígena
+const alienImage = new Image();
+let alienImageLoaded = false;
+alienImage.onload = () => {
+    alienImageLoaded = true;
+};
+alienImage.src = './alien.svg';
+
+// Imagen SVG de la nave del jugador
+const naveImage = new Image();
+let naveImageLoaded = false;
+naveImage.onload = () => {
+    naveImageLoaded = true;
+};
+naveImage.src = './nave.svg';
+
+// Botón "Iniciar" en la pantalla de presentación
+const startButton = {
+    width: 220,
+    height: 52,
+    get x() {
+        return canvas.width / 2 - this.width / 2;
+    },
+    get y() {
+        return canvas.height / 2 + 25;
+    }
+};
+
+function iniciarMusica() {
+    if (bgMusic.paused) {
+        bgMusic.play().catch(() => { });
+    }
+}
+
+function comenzarPartida() {
+    iniciarMusica();
+    reiniciarJuego();
+    gameState = 'playing';
+}
+
+function dibujarPantallaInicio() {
+    context.fillStyle = 'rgba(11, 15, 25, 0.92)';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+
+    context.textAlign = 'center';
+
+    context.fillStyle = '#38bdf8';
+    context.font = 'bold 42px monospace';
+    context.fillText('SPACE INVADERS', canvas.width / 2, canvas.height / 2 - 75);
+
+    context.fillStyle = '#e5e7eb';
+    context.font = '18px monospace';
+    context.fillText(
+        'Juego elaborado por JaimeVGA',
+        canvas.width / 2,
+        canvas.height / 2 - 32
+    );
+
+    context.fillStyle = '#22c55e';
+    context.fillRect(startButton.x, startButton.y, startButton.width, startButton.height);
+
+    context.strokeStyle = '#86efac';
+    context.lineWidth = 2;
+    context.strokeRect(startButton.x, startButton.y, startButton.width, startButton.height);
+
+    context.fillStyle = '#052e16';
+    context.font = 'bold 22px monospace';
+    context.fillText(
+        'INICIAR',
+        canvas.width / 2,
+        startButton.y + startButton.height / 2 + 7
+    );
+
+    context.fillStyle = '#9ca3af';
+    context.font = '14px monospace';
+    context.fillText(
+        'Mover: Flechas / A-D   |   Disparar: Espacio / W / Arriba',
+        canvas.width / 2,
+        startButton.y + startButton.height + 36
+    );
+
+    context.textAlign = 'left';
+}
+
+canvas.addEventListener('pointerdown', (event) => {
+    if (gameState !== 'menu') return;
+
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+
+    const clickX = (event.clientX - rect.left) * scaleX;
+    const clickY = (event.clientY - rect.top) * scaleY;
+
+    const dentroDelBoton =
+        clickX >= startButton.x &&
+        clickX <= startButton.x + startButton.width &&
+        clickY >= startButton.y &&
+        clickY <= startButton.y + startButton.height;
+
+    if (dentroDelBoton) {
+        comenzarPartida();
+    }
+});
+
 function getCurrentAlienSpeed() {
     const waveMultiplier = Math.min(
         MAX_WAVE_SPEED_MULTIPLIER,
@@ -43,7 +152,6 @@ function getCurrentAlienSpeed() {
     return ALIEN_BASE_SPEED * waveMultiplier;
 }
 
-// Función para reducir el intervalo de disparo de los aliens según la oleada
 function getCurrentEnemyFireInterval() {
     return Math.max(
         MIN_ENEMY_FIRE_INTERVAL,
@@ -68,7 +176,6 @@ function reiniciarJuego() {
 function comprobarEstadoPartida() {
     const aliveAliens = aliens.filter((alien) => alien.isAlive());
 
-    // Comprobar si algún alien vivo alcanzó la altura de la nave o se acabaron las vidas
     const invasionAlcanzada = aliveAliens.some(
         (alien) => alien.y + alien.height >= jugador.y
     );
@@ -78,7 +185,6 @@ function comprobarEstadoPartida() {
         return;
     }
 
-    // Subir de oleada al eliminar a todos los alienígenas y regenerar formación
     if (aliveAliens.length === 0) {
         wave += 1;
         bullets.length = 0;
@@ -95,12 +201,11 @@ function generaBalaEnemiga(x, y) {
         width: 5,
         height: 15,
         color: '#f43f5e',
-        dy: ENEMY_BULLET_SPEED, // Velocidad positiva mueve la bala hacia abajo
+        dy: ENEMY_BULLET_SPEED,
         ttl: 100,
         update(dt) {
             this.advance(dt);
 
-            // Si sale por el borde inferior del escenario, expira
             if (this.y > canvas.height) {
                 this.ttl = 0;
             }
@@ -139,7 +244,6 @@ function limpiarProyectiles(lista) {
 }
 
 function comprobarColisiones() {
-    // 1. Balas del jugador contra aliens vivos
     for (let i = 0; i < bullets.length; i++) {
         const bullet = bullets[i];
         if (!bullet.isAlive()) continue;
@@ -157,7 +261,6 @@ function comprobarColisiones() {
         }
     }
 
-    // 2. Balas enemigas contra el jugador
     for (let i = 0; i < enemyBullets.length; i++) {
         const eBullet = enemyBullets[i];
         if (!eBullet.isAlive()) continue;
@@ -168,7 +271,6 @@ function comprobarColisiones() {
         }
     }
 
-    // 3. Limpia proyectiles expirados
     limpiarProyectiles(bullets);
     limpiarProyectiles(enemyBullets);
 }
@@ -213,7 +315,15 @@ function crearFormacionAliens() {
                 width: ALIEN_WIDTH,
                 height: ALIEN_HEIGHT,
                 color: rowColors[row % rowColors.length],
-                ttl: Infinity
+                ttl: Infinity,
+                render() {
+                    if (alienImageLoaded) {
+                        context.drawImage(alienImage, 0, 0, this.width, this.height);
+                    } else {
+                        context.fillStyle = this.color;
+                        context.fillRect(0, 0, this.width, this.height);
+                    }
+                }
             });
 
             aliens.push(alien);
@@ -294,6 +404,13 @@ const jugador = Sprite({
             GenerarBala(centerX, this.y);
             fireTimer = FIRE_COOLDOWN;
         }
+    },
+    render() {
+        if (naveImageLoaded) {
+            context.drawImage(naveImage, 0, 0, this.width, this.height);
+        } else {
+            this.draw();
+        }
     }
 });
 
@@ -346,7 +463,9 @@ const loop = GameLoop({
             }
         }
 
-        if (gameState === 'gameover') {
+        if (gameState === 'menu') {
+            dibujarPantallaInicio();
+        } else if (gameState === 'gameover') {
             context.fillStyle = 'rgba(0, 0, 0, 0.72)';
             context.fillRect(0, 0, canvas.width, canvas.height);
 
